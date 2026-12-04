@@ -5360,7 +5360,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// reasoning that went through as it came, and a refusal after
 			// it with nothing yet said: the next candidate answers in the
 			// same stream (refusalHandover; yhwangl on X)
-			hw.over = &refusalHandover{proto: from, seq: -1}
+			hw.over = &refusalHandover{proto: from, seq: -1, textsUnsigned: textsUnsignedThinking(agentOf(r))}
 		}
 		// the reasoning's hold, above, once the handover is known
 		hw.thinkingShown = !s.holdsThinking(c, hw.over != nil) || refusedLast

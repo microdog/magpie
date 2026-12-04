@@ -35,6 +35,36 @@ type refusalHandover struct {
 	open   map[int]bool // Anthropic: begun, not yet stopped
 	items  int          // Responses: output items added
 	seq    int          // Responses: the last sequence_number sent, -1 for none
+
+	// textsUnsigned: the agent sends a thinking block it has no signature
+	// for back as plain text when the same message holds a signed one
+	// (textsUnsignedThinking), so a try's reasoning cut short and the
+	// next one's signed reasoning never go to it as one message.
+	textsUnsigned bool
+	unsigned      map[int]bool // Anthropic: thinking blocks begun, not signed
+}
+
+// textsUnsignedThinking says whether the agent sends a thinking block
+// with no signature back as an assistant text block when the message
+// has a signed one beside it: omp does (19.4.3's encodeAnthropicMessages,
+// "Unsigned beside signed thinking is the turn's own reasoning: always
+// text"). A handover after a try's reasoning leaves exactly that message:
+// the block handOver stops has no signature, and the next member's signed
+// one follows it. Claude Code sends the block back as it came, signed
+// empty, and withoutForeignThinking leaves it out; omp sent the 20,000
+// characters a failed member had reasoned as the assistant's own words in
+// every request after (oh-my-pi #21745), which Claude's filter can refuse
+// as its reasoning being asked for (oh-my-pi #19740).
+func textsUnsignedThinking(agent string) bool {
+	return agent == "omp"
+}
+
+// leavesUnsigned says whether a handover now would leave such an agent a
+// thinking block with no signature: the refusal or error then goes to it
+// as it came, as one after the answer began does, and it asks again
+// itself, the try's reasoning thrown away with the reply that broke off.
+func (o *refusalHandover) leavesUnsigned() bool {
+	return o.textsUnsigned && len(o.unsigned) > 0
 }
 
 // errHandedOver is what a try's writes get once its refusal was handed to
@@ -91,6 +121,10 @@ func (h *holdWriter) passOver(b []byte) {
 		ev := p[:end]
 		switch kind, status, msg := streamEvent(ev); kind {
 		case eventRefusal, eventRefusalError:
+			if o.leavesUnsigned() {
+				o.spoke = true
+				break
+			}
 			o.pending = nil
 			h.handOver(status, msg, true)
 			return
@@ -99,8 +133,10 @@ func (h *holdWriter) passOver(b []byte) {
 			// (Anthropic's overloaded_error after its thinking): handed
 			// over as a refusal is, as it went to the next candidate
 			// while the reasoning was held (#4166). One that isn't
-			// retryable is the agent's, as before.
-			if !retryable(status, []byte(msg)) {
+			// retryable is the agent's, as before, and so is one that
+			// would leave the agent reasoning it sends back as text
+			// (leavesUnsigned).
+			if !retryable(status, []byte(msg)) || o.leavesUnsigned() {
 				o.spoke = true
 				break
 			}
@@ -230,6 +266,17 @@ func (o *refusalHandover) track(ev []byte) {
 				o.open = map[int]bool{}
 			}
 			o.open[i] = true
+			if b := gjson.GetBytes(data, "content_block"); o.textsUnsigned && b.Get("type").Str == "thinking" && b.Get("signature").Str == "" {
+				if o.unsigned == nil {
+					o.unsigned = map[int]bool{}
+				}
+				o.unsigned[i] = true
+			}
+		case "content_block_delta":
+			// its signature, which comes before the block's stop
+			if o.unsigned[i] && gjson.GetBytes(data, "delta.signature").Str != "" {
+				delete(o.unsigned, i)
+			}
 		case "content_block_stop":
 			delete(o.open, i)
 		}
