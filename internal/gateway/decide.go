@@ -888,7 +888,9 @@ func withEffort(proto provider.Protocol, body []byte, effort string) []byte {
 				oc = map[string]any{}
 			}
 			oc["effort"] = effort
-			return withFields(withTurnEffortAs(body, effort), map[string]any{"output_config": oc})
+			// and where the agent last changed its level mid-thread,
+			// which is read over the request's own (turnEffort)
+			return withTurnEffort(withFields(body, map[string]any{"output_config": oc}), effort)
 		case "enabled":
 			// the budget must leave room for the answer
 			budget := budgetOf(effort)
@@ -905,7 +907,7 @@ func withEffort(proto provider.Protocol, body []byte, effort string) []byte {
 			} else if oc := levelBeside(body, v.OutputConfig, effort, budget); oc != nil {
 				fields["output_config"] = oc
 			}
-			return withFields(withTurnEffortAs(body, effort), fields)
+			return withTurnEffort(withFields(body, fields), effort)
 		}
 	}
 	return body
@@ -931,10 +933,10 @@ func requestEffort(proto provider.Protocol, body []byte) string {
 	if decodeJSON(body, &v) != nil || v.Thinking == nil || v.Thinking.Type != "enabled" && v.Thinking.Type != "adaptive" {
 		return ""
 	}
-	if e := effortOf(v.OutputConfig.Effort); e != "" {
+	if e := turnEffort(body); e != "" {
 		return e
 	}
-	if e := turnEffort(body); e != "" {
+	if e := effortOf(v.OutputConfig.Effort); e != "" {
 		return e
 	}
 	return effortOfBudget(v.Thinking.Budget)
@@ -942,10 +944,9 @@ func requestEffort(proto provider.Protocol, body []byte) string {
 
 // outputConfigEffort is the effort an Anthropic request's output_config
 // names, whatever it asks of thinking; "" when it names none. A request
-// whose own output_config names none but carries the level of its turns
-// (Claude Code's {role: "system"} message with an output_config, which a
-// relay may keep when it drops the request's own) is asked at the last
-// of them.
+// that carries the level of its turns (Claude Code's {role: "system"}
+// message with an output_config, which a relay may keep when it drops the
+// request's own) is asked at the last of them, over its own (turnEffort).
 func outputConfigEffort(body []byte) string {
 	// a body with no member of that name, in any case, names none: an
 	// agent that asks no thinking and no effort (most of those on
@@ -967,9 +968,6 @@ func outputConfigEffort(body []byte) string {
 	if decodeJSON(body, &v) != nil {
 		return ""
 	}
-	if e := effortOf(v.OutputConfig.Effort); e != "" {
-		return e
-	}
 	for i := len(v.Messages) - 1; i >= 0; i-- {
 		if oc := v.Messages[i].OutputConfig; oc != nil {
 			if e := effortOf(oc.Effort); e != "" {
@@ -977,7 +975,7 @@ func outputConfigEffort(body []byte) string {
 			}
 		}
 	}
-	return ""
+	return effortOf(v.OutputConfig.Effort)
 }
 
 // hasNameFold is whether body holds name, ASCII letters matched without

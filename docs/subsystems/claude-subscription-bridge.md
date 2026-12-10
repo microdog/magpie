@@ -1051,8 +1051,13 @@ the cache again (3 to 10 times the cost;
 safeguards appearing or going, still restarts.
 
 The level a remote client asks reaches `--effort` from every route: Messages
-(`thinking` budget, `output_config.effort`, and the last turn's
-`output_config` when the request's own names none), Chat (`reasoning_effort`,
+(`thinking` budget, `output_config.effort`, and over both the last turn's
+`output_config`: an agent that changes its level mid-thread leaves the
+request's own where the thread began, for the cache, and names the new one
+in a `{"role":"system","content":[],"output_config":{"effort":…}}` message,
+as omp and Claude Code's per-turn effort do, so `turnEffort` is read first
+and a level magpie picks itself is written there too, `withTurnEffort`;
+`TestTurnEffortBeatsTheRequestsOwn`), Chat (`reasoning_effort`,
 else `reasoning.effort`, `output_config.effort` or a `thinking` budget, as a
 relay turning a Claude client's request into Chat may put it) and Responses
 (`reasoning.effort`) (`TestClaudeBridgeTakesTheEffortOfEveryRoute`).

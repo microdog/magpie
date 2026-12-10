@@ -701,21 +701,27 @@ func readAnthropicOpts(body []byte, clientMarks, facts, advised, keepServer, asS
 	} else if th != nil && (th.Type == "enabled" || th.Type == "adaptive") {
 		r.Thinking = true
 		r.Effort = effortOfBudget(th.BudgetTokens)
-		if oc := a.OutputConfig; oc != nil && effortOf(oc.Effort) != "" {
-			r.Effort = effortOf(oc.Effort)
-		} else if e := turnEffort(body); e != "" {
+		if e := turnEffort(body); e != "" {
 			// the level of the turn, kept in a message of its own (Claude
 			// Desktop's and Claude Code's {role: "system"} message with an
 			// output_config), is the one picked; the budget beside it is
 			// only nearest to it (a High asked as 31999 read as Max)
 			r.Effort = e
+		} else if oc := a.OutputConfig; oc != nil && effortOf(oc.Effort) != "" {
+			r.Effort = effortOf(oc.Effort)
 		}
 	}
 	return r, nil
 }
 
 // turnEffort is the last effort a message of an Anthropic request carries
-// in its own output_config; "" when none does.
+// in its own output_config; "" when none does. It is the level the request
+// is asked at, over its own output_config: an agent that changes its level
+// mid-thread leaves the request's own where the thread began, for the
+// cache, and says the new one in a message after the turn it came with
+// (omp's top level and tail, Claude Code's per-turn effort). Read from the
+// request's own first, a thread begun at high and switched to medium went
+// on at high in the Claude Code that served it, and Routing showed high.
 func turnEffort(body []byte) string {
 	if !bodyHas(body, `"output_config"`) {
 		return ""
@@ -727,6 +733,42 @@ func turnEffort(body []byte) string {
 		}
 	}
 	return last
+}
+
+// withTurnEffort is an Anthropic request whose last message carrying an
+// effort of its own asks for effort, the rest as it came: magpie's own
+// pick for the request goes where the agent's last change of level went,
+// as withEffortUpdated puts it in a Responses thread, so whoever reads the
+// messages isn't asked another by them. The body as it is when no message
+// carries one.
+func withTurnEffort(body []byte, effort string) []byte {
+	if turnEffort(body) == "" {
+		return body
+	}
+	q, err := rawObject(body)
+	if err != nil || q == nil {
+		return body
+	}
+	msgs, err := rawArray(q["messages"])
+	if err != nil {
+		return body
+	}
+	last := -1
+	for i, raw := range msgs {
+		if effortOf(gjson.GetBytes(raw, "output_config.effort").String()) != "" {
+			last = i
+		}
+	}
+	if last < 0 {
+		return body
+	}
+	oc, _ := gjson.GetBytes(msgs[last], "output_config").Value().(map[string]any)
+	if oc == nil || oc["effort"] == effort {
+		return body
+	}
+	oc["effort"] = effort
+	msgs[last] = withFields(msgs[last], map[string]any{"output_config": oc})
+	return withFields(body, map[string]any{"messages": msgs})
 }
 
 // thinkingOffUnlessAsked says thinking is off when the request doesn't
