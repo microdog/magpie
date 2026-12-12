@@ -68,6 +68,9 @@ func TestClaudeCodeOnCodexSpendsAsCodex(t *testing.T) {
 	req["model"] = "codex/gpt-6-astra"
 	req["output_config"] = map[string]any{"effort": "high"}
 	first, _ := json.Marshal(req)
+	// The fixture's latest per-message effort overrides the request's own,
+	// so the picked high must be set there on both turns too.
+	first = withTurnEffort(first, "high")
 	code, out := post(t, "/v1/messages", string(first))
 	if code != 200 {
 		t.Fatalf("first turn: %d %s", code, out)
@@ -111,6 +114,7 @@ func TestClaudeCodeOnCodexSpendsAsCodex(t *testing.T) {
 		map[string]any{"role": "assistant", "content": blocks},
 		map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": useID, "content": "a b c"}}})
 	second, _ := json.Marshal(req)
+	second = withTurnEffort(second, "high")
 	if code, out := post(t, "/v1/messages", string(second)); code != 200 {
 		t.Fatalf("second turn: %d %s", code, out)
 	}
